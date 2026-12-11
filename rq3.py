@@ -111,6 +111,7 @@ def split_fit(df: pd.DataFrame, col: str) -> dict:
     """
     df = df.dropna(subset=[col])
     cut = df[col].median()
+    print(col, 'median:', round(cut, 2))
     halves = {'low': df[df[col] <= cut], 'high': df[df[col] > cut]}
     results = {}
     for name, half in halves.items():
@@ -152,7 +153,7 @@ def plot_fit(df: pd.DataFrame, params: pd.Series, period: float) -> None:
     plt.ylabel('Eccentricity')
     plt.title('Eccentricity vs period with median fits (median planet mass)')
     plt.legend()
-    eda.save('rq3_eccentricity_period.png')
+    eda.save('rq3_transition.png')
 
 
 def plot_splits(results: dict) -> None:
@@ -194,7 +195,7 @@ def run(df: pd.DataFrame) -> None:
     print(params.round(3).to_string())
     low, high = sample['log_per'].min(), sample['log_per'].max()
     period = transition(params, low, high)
-    print('Transition period (days):', period, '| data range',
+    print('Transition period (days):', round(period, 2), '| data range',
           round(10 ** low, 1), 'to', round(10 ** high))
     print('Difference grows with period and crosses zero in range:',
           widens(params, high) and not np.isnan(period))
