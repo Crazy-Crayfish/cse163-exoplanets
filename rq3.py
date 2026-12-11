@@ -10,6 +10,7 @@ systems, and does that pattern hold for both giant and small planets?
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import seaborn as sns
 import statsmodels.formula.api as smf
 
 import eda
@@ -64,35 +65,25 @@ def transition(params: pd.Series, low: float = 0.0,
 
 def fit_crossing(df: pd.DataFrame) -> tuple[pd.Series, float]:
     """
-    Fits plain OLS of eccentricity on log10 period, single, and their
+    Fits OLS of eccentricity on log10 period, single, and their
     product, returning the coefficients and the crossing period in days.
     """
     params = smf.ols(FORMULA, data=df).fit().params
     return params, transition(params)
 
 
-def plot_transition(summary: pd.DataFrame) -> None:
+def plot_transition(df: pd.DataFrame) -> None:
     """
     Saves a two-panel plot (giant and small planets) of mean eccentricity vs
     period bin for single and multi-planet systems with 1.96*SE error bars.
     """
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4.5), sharey=True)
-    x = np.arange(len(PERIOD_BINS))
-    for ax, size in zip(axes, SIZES):
-        for system, offset, color in [('single', -0.06, 'tab:blue'),
-                                      ('multi', 0.06, 'tab:orange')]:
-            sub = summary.loc[(size, slice(None), system), :]
-            sub = sub.droplevel(['size', 'system']).reindex(PERIOD_BINS)
-            ax.errorbar(x + offset, sub['mean'], yerr=1.96 * sub['se'],
-                        fmt='o-', capsize=4, color=color,
-                        label=system.capitalize())
-        ax.set_xticks(x)
-        ax.set_xticklabels(PERIOD_BINS)
-        ax.set_xlabel('Orbital period (days)')
-        ax.set_title(size.capitalize() + ' planets')
-        ax.legend()
-    axes[0].set_ylabel('Mean eccentricity')
-    fig.suptitle('Mean eccentricity by period bin (1.96*SE bars)', y=1.02)
+    grid = sns.catplot(data=df, kind='point', x='period_bin',
+                       y='pl_orbeccen', hue='system', col='size',
+                       order=PERIOD_BINS, col_order=SIZES,
+                       errorbar=('se', 1.96), dodge=True, capsize=0.1)
+    grid.set_axis_labels('Orbital period (days)', 'Mean eccentricity')
+    grid.set_titles('{col_name} planets')
+    plt.suptitle('Mean eccentricity by period bin (1.96*SE bars)', y=1.04)
     eda.save('rq3_transition.png')
 
 
@@ -129,7 +120,7 @@ def run(df: pd.DataFrame) -> dict:
               f"b_inter = {params['log_per:single']:.3g}, "
               f"crossing = {crossing_str}")
 
-    plot_transition(split_table)
+    plot_transition(sample)
     return {'n': len(sample), 'crossings': crossings,
             'pooled_table': pooled_table, 'split_table': split_table}
 

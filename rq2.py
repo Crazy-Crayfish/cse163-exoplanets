@@ -32,7 +32,7 @@ def build_formula(include_met: bool = True) -> str:
 
 def fit_bin(df: pd.DataFrame) -> dict:
     """
-    Fits plain OLS of log planet radius on log mass, log insolation, and
+    Fits OLS of log planet radius on log mass, log insolation, and
     host metallicity for one group of planets. Returns a dict with the
     metallicity coefficient, 95% confidence interval, p-value, and n.
     """
@@ -83,8 +83,8 @@ def plot_partial_residuals(sample: pd.DataFrame) -> None:
 
 def format_result(label: str, res: dict) -> str:
     """
-    Formats one regression result dict as a short readable line rounded to
-    3 significant figures.
+    Formats a regression result as a line of text, rounded to 3 significant
+    figures.
     """
     return (f"{label}: st_met={res['coef']:.3g}, "
             f"95% CI=[{res['ci_low']:.3g}, {res['ci_high']:.3g}], "
