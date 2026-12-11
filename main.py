@@ -14,11 +14,11 @@ import rq3
 
 def main():
     df = eda.add_logs(eda.load()[eda.COLS])
-    print('=== RQ1: re-inflation around evolved stars ===')
+    print('=== RQ1: radius of giants around evolved stars ===')
     rq1.run(df)
-    print('\n=== RQ2: metallicity and Neptune-mass radii ===')
+    print('\n=== RQ2: host metallicity and planet radius by mass bin ===')
     rq2.run(df)
-    print('\n=== RQ3: eccentricity of single vs multi-planet systems ===')
+    print('\n=== RQ3: single vs multi eccentricity by period and size ===')
     rq3.run(df)
 
 

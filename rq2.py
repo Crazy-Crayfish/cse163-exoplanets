@@ -2,122 +2,69 @@
 David Hodack
 CSE 163 Final Project
 
-RQ2: Tests whether transiting Neptune-mass planets (10-30 Earth masses)
-around metal-rich stars are larger at fixed mass, insolation, host
-temperature, and host age, and whether the effect disappears for heavier
-planets (30-80 and 80-150 Earth masses).
+RQ2: Tests whether, in each mass bin (10-30, 30-80, 80-150 Earth masses),
+host metallicity is linked to transiting planet radius at fixed mass and
+insolation.
 """
 
 import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
 import seaborn as sns
-from scipy import odr
 import statsmodels.formula.api as smf
-from statsmodels.regression.linear_model import RegressionResultsWrapper
 
 import eda
-import stats_utils
 
 BINS = ['10-30', '30-80', '80-150']
-CONTROLS = ['log_pl_bmasse', 'log_pl_insol', 'st_teff', 'log_st_age']
-PREDICTORS = ['log_pl_bmasse', 'log_pl_insol', 'st_teff', 'st_met',
-              'log_st_age']
-MODEL_COLS = ['log_pl_rade'] + PREDICTORS + ['discoverymethod']
-N_DRAWS = 100
-TINY_SCALE = 1e-6
+CONTROLS = ['log_pl_bmasse', 'log_pl_insol']
+PREDICTORS = CONTROLS + ['st_met']
+MODEL_COLS = ['log_pl_rade'] + PREDICTORS
+MAX_MASS_ERR = 0.2
 
 
-def build_formula(df: pd.DataFrame, include_met: bool = True) -> str:
+def build_formula(include_met: bool = True) -> str:
     """
-    Takes the planets of one mass bin and whether to include host
-    metallicity. Returns the formula for log planet radius, which includes
-    the discovery method only if the planets have more than one.
+    Returns the OLS formula for log planet radius on log mass and log
+    insolation, with or without host metallicity.
     """
-    terms = list(PREDICTORS) if include_met else list(CONTROLS)
-    if df['discoverymethod'].nunique() > 1:
-        terms.append('C(discoverymethod)')
+    terms = PREDICTORS if include_met else CONTROLS
     return 'log_pl_rade ~ ' + ' + '.join(terms)
 
 
-def fit_bin(df: pd.DataFrame) -> RegressionResultsWrapper:
+def fit_bin(df: pd.DataFrame) -> dict:
     """
-    Takes the planets of one mass bin and returns the OLS fit of log radius
-    with robust (HC3) errors, using the planets with all the model variables.
+    Fits plain OLS of log planet radius on log mass, log insolation, and
+    host metallicity for one group of planets. Returns a dict with the
+    metallicity coefficient, 95% confidence interval, p-value, and n.
     """
     sub = df.dropna(subset=MODEL_COLS)
-    return smf.ols(build_formula(sub), data=sub).fit(cov_type='HC3')
+    fit = smf.ols(build_formula(), data=sub).fit()
+    low, high = fit.conf_int().loc['st_met']
+    return {'coef': fit.params['st_met'], 'ci_low': low, 'ci_high': high,
+            'pvalue': fit.pvalues['st_met'], 'n': int(fit.nobs)}
+
+
+def precise_mass(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Returns the rows whose reported mass uncertainty is under 20% of the
+    planet mass.
+    """
+    return df[df['pl_bmasseerr1'] / df['pl_bmasse'] < MAX_MASS_ERR]
 
 
 def partial_residuals(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     """
-    Takes the planets of one mass bin and returns their host metallicity and
-    the residuals of log radius from the model without metallicity.
+    Returns host metallicity and log-radius residuals from the OLS model
+    controlling for log mass and log insolation without metallicity.
     """
     sub = df.dropna(subset=MODEL_COLS)
-    fit = smf.ols(build_formula(sub, include_met=False), data=sub).fit()
+    fit = smf.ols(build_formula(include_met=False), data=sub).fit()
     return sub['st_met'], fit.resid
-
-
-def draw_slopes(df: pd.DataFrame) -> dict:
-    """
-    Takes the cleaned exoplanet table and repeats the fit of each mass bin
-    on N_DRAWS different one-planet-per-host samples. Returns a dict from
-    each mass bin to the array of metallicity slopes.
-    """
-    slopes = {mass_bin: [] for mass_bin in BINS}
-    for seed in range(N_DRAWS):
-        sample = eda.rq2(df, seed=seed)
-        for mass_bin in BINS:
-            fit = fit_bin(sample[sample['mass_bin'] == mass_bin])
-            slopes[mass_bin].append(fit.params['st_met'])
-    return {mass_bin: np.array(vals) for mass_bin, vals in slopes.items()}
-
-
-def odr_linear(beta: np.ndarray, preds: np.ndarray) -> np.ndarray:
-    """
-    Takes the intercept and slopes beta and the predictors (one row each)
-    and returns the predicted values of the linear model.
-    """
-    return beta[0] + np.dot(beta[1:], preds)
-
-
-def odr_errors(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Takes the planets and returns the uncertainties of the predictors (one
-    row each) and of log radius. Only log mass and log radius have real
-    uncertainties; the other predictors get a tiny one.
-    """
-    ln10 = np.log(10)
-    errs = np.vstack([np.full(len(df), TINY_SCALE * df[col].std())
-                      for col in PREDICTORS])
-    errs[0] = df['pl_bmasseerr1'] / (df['pl_bmasse'] * ln10)
-    radius_err = (df['pl_radeerr1'] / (df['pl_rade'] * ln10)).to_numpy()
-    return errs, radius_err
-
-
-def fit_odr(df: pd.DataFrame) -> tuple[odr.Output, int]:
-    """
-    Takes the planets of one mass bin and fits orthogonal distance
-    regression of log radius on the predictors. Returns the fit and the
-    number of planets used.
-    """
-    cols = ['log_pl_rade'] + PREDICTORS + ['pl_bmasseerr1', 'pl_radeerr1',
-                                           'pl_bmasse', 'pl_rade']
-    sub = df.dropna(subset=cols)
-    start = smf.ols('log_pl_rade ~ ' + ' + '.join(PREDICTORS),
-                    data=sub).fit().params.values
-    preds_err, radius_err = odr_errors(sub)
-    data = odr.RealData(sub[PREDICTORS].to_numpy().T,
-                        sub['log_pl_rade'].to_numpy(),
-                        sx=preds_err, sy=radius_err)
-    return odr.ODR(data, odr.Model(odr_linear), beta0=start).run(), len(sub)
 
 
 def plot_partial_residuals(sample: pd.DataFrame) -> None:
     """
-    Takes the RQ2 sample and saves plots of the partial residuals of log
-    radius against host metallicity for each mass bin.
+    Saves scatter and trend plots of partial residuals of log planet radius
+    against host metallicity for each mass bin.
     """
     fig, axes = plt.subplots(1, 3, figsize=(12, 4), sharey=True)
     for ax, mass_bin in zip(axes, BINS):
@@ -134,37 +81,39 @@ def plot_partial_residuals(sample: pd.DataFrame) -> None:
     eda.save('rq2_metallicity_effect.png')
 
 
-def run(df: pd.DataFrame) -> None:
+def format_result(label: str, res: dict) -> str:
     """
-    Takes the cleaned exoplanet table, runs the RQ2 analysis, prints the
-    results, and saves the partial residual figure.
+    Formats one regression result dict as a short readable line rounded to
+    3 significant figures.
     """
-    sample = eda.rq2(df, seed=0)
+    return (f"{label}: st_met={res['coef']:.3g}, "
+            f"95% CI=[{res['ci_low']:.3g}, {res['ci_high']:.3g}], "
+            f"p={res['pvalue']:.3g}, n={res['n']}")
+
+
+def run(df: pd.DataFrame) -> dict:
+    """
+    Runs the RQ2 analysis on the cleaned exoplanet table, prints the
+    results, saves the partial-residual figure, and returns key numbers.
+    """
+    sample = eda.rq2(df)
     print('RQ2 sample (seed=0):', len(sample), 'planets')
 
-    print('\nOLS with robust errors (seed=0)')
+    results = {}
+    print('\nOLS by mass bin')
     for mass_bin in BINS:
-        fit = fit_bin(sample[sample['mass_bin'] == mass_bin])
-        low, high = fit.conf_int().loc['st_met']
-        print(f"{mass_bin}: n={int(fit.nobs)}, "
-              f"st_met={fit.params['st_met']:.4f}, "
-              f"95% CI=[{low:.4f}, {high:.4f}], "
-              f"p={fit.pvalues['st_met']:.4g}")
+        res = fit_bin(sample[sample['mass_bin'] == mass_bin])
+        results[mass_bin] = res
+        print(format_result(mass_bin, res))
 
-    print(f'\nRepeated one-planet-per-host draws ({N_DRAWS} seeds)')
-    slopes = draw_slopes(df)
-    for mass_bin in BINS:
-        low, high = stats_utils.ci(slopes[mass_bin])
-        print(f'{mass_bin}: median={np.median(slopes[mass_bin]):.4f}, '
-              f'2.5-97.5%=[{low:.4f}, {high:.4f}], '
-              f'frac_pos={np.mean(slopes[mass_bin] > 0):.2f}')
-
-    out, n_odr = fit_odr(sample[sample['mass_bin'] == '10-30'])
-    met = 1 + PREDICTORS.index('st_met')
-    print('\nODR fit for 10-30 Earth masses (seed=0)')
-    print(f'n={n_odr}, st_met={out.beta[met]:.4f}, SE={out.sd_beta[met]:.4f}')
+    low_precise = precise_mass(sample[sample['mass_bin'] == '10-30'])
+    precise_res = fit_bin(low_precise)
+    results['10-30_precise'] = precise_res
+    print('\n10-30 mass error < 20% check')
+    print(format_result('10-30 (<20% err)', precise_res))
 
     plot_partial_residuals(sample)
+    return results
 
 
 def main():

@@ -2,51 +2,57 @@
 David Hodack
 CSE 163 Final Project
 
-RQ3: For planets with measured eccentricities, at what orbital period does
-the eccentricity difference between single and multi-planet systems
-disappear, and does that period depend on host star mass or temperature?
+RQ3: For planets with measured eccentricities, at what orbital period do
+single-planet systems start having more eccentric orbits than multi-planet
+systems, and does that pattern hold for both giant and small planets?
 """
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import statsmodels.formula.api as smf
-from scipy import stats
 
 import eda
-import stats_utils
 
-FORMULA = 'pl_orbeccen ~ log_per * single + log_pl_bmasse'
 MAX_PERIOD = 100
-N_BOOT = 300
-N_BOOT_SPLIT = 200
+GIANT_MASS = 30
+PERIOD_BINS = ['1-5', '5-20', '20-100']
+SIZES = ['giant', 'small']
+FORMULA = 'pl_orbeccen ~ log_per * single'
 
 
 def prepare(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Takes the RQ3 sample and returns the planets with a known mass, with a
-    log10 period column and a single column (1 for single-planet systems,
-    0 for multi-planet systems).
+    Takes the RQ3 sample and keeps planets under 100 days with a known
+    mass, adding log10 period, a single-system indicator, and planet size.
     """
-    df = df.dropna(subset=['log_pl_bmasse'])
-    return df.assign(log_per=np.log10(df['pl_orbper']),
-                     single=(df['system'] == 'single').astype(int))
+    sub = df[(df['pl_orbper'] < MAX_PERIOD)
+             & df['pl_bmasse'].notna()].copy()
+    sub['log_per'] = np.log10(sub['pl_orbper'])
+    sub['single'] = (sub['system'] == 'single').astype(int)
+    sub['size'] = np.where(sub['pl_bmasse'] >= GIANT_MASS, 'giant', 'small')
+    return sub
 
 
-def fit(df: pd.DataFrame) -> pd.Series:
+def bin_summary(df: pd.DataFrame, group_cols: list[str]) -> pd.DataFrame:
     """
-    Takes the prepared planets and returns the coefficients of the median
-    quantile regression of eccentricity on period, system type, and mass.
+    Returns mean eccentricity, count, and standard error grouped by the
+    given columns, with float values rounded to 3 significant figures.
     """
-    return smf.quantreg(FORMULA, df).fit(q=0.5, max_iter=5000).params
+    grouped = df.groupby(group_cols, observed=True)['pl_orbeccen']
+    table = grouped.agg(mean='mean', count='count', std='std')
+    table['se'] = table['std'] / np.sqrt(table['count'])
+    table = table[['mean', 'count', 'se']].copy()
+    for col in ['mean', 'se']:
+        table[col] = [float(f'{val:.3g}') for val in table[col]]
+    return table
 
 
-def transition(params: pd.Series, low: float, high: float) -> float:
+def transition(params: pd.Series, low: float = 0.0,
+               high: float = np.log10(MAX_PERIOD)) -> float:
     """
-    Takes the regression coefficients and the lowest and highest log10
-    period in the data. Returns the period in days where the single minus
-    multi difference is zero, or NaN if the difference does not grow with
-    period or the zero is outside the data.
+    Returns the crossing period in days where single and multi eccentricities
+    are equal, or NaN if the interaction is non-positive or out of range.
     """
     if params['log_per:single'] <= 0:
         return np.nan
@@ -56,161 +62,76 @@ def transition(params: pd.Series, low: float, high: float) -> float:
     return 10 ** log_period
 
 
-def widens(params: pd.Series, high: float) -> bool:
+def fit_crossing(df: pd.DataFrame) -> tuple[pd.Series, float]:
     """
-    Takes the regression coefficients and the highest log10 period in the
-    data. Returns whether single-planet systems are more eccentric there and
-    the difference grows with period.
+    Fits plain OLS of eccentricity on log10 period, single, and their
+    product, returning the coefficients and the crossing period in days.
     """
-    diff = params['single'] + params['log_per:single'] * high
-    return bool(diff > 0 and params['log_per:single'] > 0)
+    params = smf.ols(FORMULA, data=df).fit().params
+    return params, transition(params)
 
 
-def transition_stat(df: pd.DataFrame) -> float:
+def plot_transition(summary: pd.DataFrame) -> None:
     """
-    Takes the prepared planets and returns the transition period of their
-    regression.
+    Saves a two-panel plot (giant and small planets) of mean eccentricity vs
+    period bin for single and multi-planet systems with 1.96*SE error bars.
     """
-    return transition(fit(df), df['log_per'].min(), df['log_per'].max())
-
-
-def bin_tests(df: pd.DataFrame) -> None:
-    """
-    Takes the RQ3 sample and prints, for each period bin, the sample size
-    and median eccentricity of each system type and the Mann-Whitney p-value
-    of the difference.
-    """
-    for label in eda.PER_LABELS:
-        sub = df[df['period_bin'] == label]
-        single = sub.loc[sub['system'] == 'single', 'pl_orbeccen']
-        multi = sub.loc[sub['system'] == 'multi', 'pl_orbeccen']
-        pval = stats.mannwhitneyu(single, multi,
-                                  alternative='two-sided').pvalue
-        print('Period', label, 'days: single n =', len(single), 'median',
-              round(single.median(), 3), '| multi n =', len(multi), 'median',
-              round(multi.median(), 3), '| p =', round(pval, 4))
-
-
-def boot_transition(df: pd.DataFrame, n_resamples: int,
-                    seed: int = 0) -> tuple[tuple[float, float], float]:
-    """
-    Takes the prepared planets, the number of resamples, and a seed.
-    Bootstraps the transition period by host star and returns its 95%
-    interval and the share of resamples with no transition.
-    """
-    res = stats_utils.bootstrap(df, transition_stat, n_resamples, seed)
-    return stats_utils.ci(res), np.isnan(res).mean()
-
-
-def split_fit(df: pd.DataFrame, col: str) -> dict:
-    """
-    Takes the prepared planets and a host star column. Splits the planets at
-    the median of the column, prints the transition period and its interval
-    for each half, and returns a dict from each half to the (period,
-    interval) pair.
-    """
-    df = df.dropna(subset=[col])
-    cut = df[col].median()
-    print(col, 'median:', round(cut, 2))
-    halves = {'low': df[df[col] <= cut], 'high': df[df[col] > cut]}
-    results = {}
-    for name, half in halves.items():
-        params = fit(half)
-        period = transition(params, half['log_per'].min(),
-                            half['log_per'].max())
-        interval, undefined = boot_transition(half, N_BOOT_SPLIT, seed=1)
-        results[name] = (period, interval)
-        print(col, name, '(n =', len(half), ') transition:', round(period, 1),
-              'days, 95% CI', np.round(interval, 1), ', undefined in',
-              round(undefined * 100), '% of resamples, widening:',
-              widens(params, half['log_per'].max()))
-    return results
-
-
-def plot_fit(df: pd.DataFrame, params: pd.Series, period: float) -> None:
-    """
-    Takes the prepared planets, their regression coefficients, and the
-    transition period. Saves a scatter plot of eccentricity against period
-    with the fitted median line for each system type.
-    """
-    grid = np.linspace(df['log_per'].min(), df['log_per'].max(), 100)
-    mass = df['log_pl_bmasse'].median()
-    for name, color in [('single', 'tab:blue'), ('multi', 'tab:orange')]:
-        sub = df[df['system'] == name]
-        plt.scatter(sub['pl_orbper'], sub['pl_orbeccen'], s=8, alpha=0.4,
-                    color=color, label=name.capitalize() + ' systems')
-        one = int(name == 'single')
-        pred = (params['Intercept'] + params['log_per'] * grid
-                + params['single'] * one
-                + params['log_per:single'] * grid * one
-                + params['log_pl_bmasse'] * mass)
-        plt.plot(10 ** grid, pred, color=color, linewidth=2)
-    if not np.isnan(period):
-        plt.axvline(period, color='black', linestyle='--',
-                    label='Transition: ' + str(round(period)) + ' days')
-    plt.xscale('log')
-    plt.xlabel('Orbital period (days)')
-    plt.ylabel('Eccentricity')
-    plt.title('Eccentricity vs period with median fits (median planet mass)')
-    plt.legend()
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4.5), sharey=True)
+    x = np.arange(len(PERIOD_BINS))
+    for ax, size in zip(axes, SIZES):
+        for system, offset, color in [('single', -0.06, 'tab:blue'),
+                                      ('multi', 0.06, 'tab:orange')]:
+            sub = summary.loc[(size, slice(None), system), :]
+            sub = sub.droplevel(['size', 'system']).reindex(PERIOD_BINS)
+            ax.errorbar(x + offset, sub['mean'], yerr=1.96 * sub['se'],
+                        fmt='o-', capsize=4, color=color,
+                        label=system.capitalize())
+        ax.set_xticks(x)
+        ax.set_xticklabels(PERIOD_BINS)
+        ax.set_xlabel('Orbital period (days)')
+        ax.set_title(size.capitalize() + ' planets')
+        ax.legend()
+    axes[0].set_ylabel('Mean eccentricity')
+    fig.suptitle('Mean eccentricity by period bin (1.96*SE bars)', y=1.02)
     eda.save('rq3_transition.png')
 
 
-def plot_splits(results: dict) -> None:
+def run(df: pd.DataFrame) -> dict:
     """
-    Takes a dict from each host column to the results of split_fit and
-    saves a plot of the transition period and interval of each half.
+    Runs the RQ3 analysis, prints the summary tables and crossing periods,
+    saves the transition figure, and returns key results.
     """
-    labels = []
-    for name, halves in results.items():
-        for half, (period, interval) in halves.items():
-            labels.append(name + ' ' + half)
-            if np.isnan(period):
-                continue
-            lower = max(period - interval[0], 0)
-            upper = max(interval[1] - period, 0)
-            plt.errorbar(period, len(labels) - 1, xerr=[[lower], [upper]],
-                         fmt='o', color='tab:blue', capsize=4)
-    plt.yticks(range(len(labels)), labels)
-    plt.xscale('log')
-    plt.xlabel('Transition period (days)')
-    plt.title('Transition period by host star half (95% bootstrap CI)')
-    eda.save('rq3_host_splits.png')
+    sample = prepare(eda.rq3(df))
+    print('RQ3 sample (< 100 d, known mass):', len(sample), 'planets,',
+          sample['hostname'].nunique(), 'hosts')
+    giant_share = (sample['size'] == 'giant').groupby(sample['system']).mean()
+    print('Giant share: single =', f"{giant_share['single']:.3g}",
+          '| multi =', f"{giant_share['multi']:.3g}")
 
+    pooled_table = bin_summary(sample, ['period_bin', 'system'])
+    print('\nPooled eccentricity by period bin and system:')
+    print(pooled_table.to_string())
 
-def run(df: pd.DataFrame) -> None:
-    """
-    Takes the cleaned exoplanet table, runs the RQ3 analysis, prints the
-    results, and saves the figures.
-    """
-    sample = eda.rq3(df)
-    print('RQ3 sample:', len(sample), 'planets')
-    bin_tests(sample)
+    split_table = bin_summary(sample, ['size', 'period_bin', 'system'])
+    print('\nEccentricity by planet size, period bin, and system:')
+    print(split_table.to_string())
 
-    sample = prepare(sample)
-    sample = sample[sample['pl_orbper'] < MAX_PERIOD]
-    print('\nUnder', MAX_PERIOD, 'days with planet mass:', len(sample),
-          'planets,', sample['hostname'].nunique(), 'hosts')
-    params = fit(sample)
-    print(params.round(3).to_string())
-    low, high = sample['log_per'].min(), sample['log_per'].max()
-    period = transition(params, low, high)
-    print('Transition period (days):', round(period, 2), '| data range',
-          round(10 ** low, 1), 'to', round(10 ** high))
-    print('Difference grows with period and crosses zero in range:',
-          widens(params, high) and not np.isnan(period))
+    print()
+    crossings = {}
+    for label, sub in [('pooled', sample),
+                       ('giant', sample[sample['size'] == 'giant']),
+                       ('small', sample[sample['size'] == 'small'])]:
+        params, period = fit_crossing(sub)
+        crossings[label] = period
+        crossing_str = ('no crossing between 1 and 100 days'
+                        if np.isnan(period) else f'{period:.3g} days')
+        print(f"{label}: n = {len(sub)}, b_single = {params['single']:.3g}, "
+              f"b_inter = {params['log_per:single']:.3g}, "
+              f"crossing = {crossing_str}")
 
-    interval, undefined = boot_transition(sample, N_BOOT)
-    print('Bootstrap 95% CI:', np.round(interval, 1), '| undefined or out of '
-          'range in', round(undefined * 100), '% of resamples')
-
-    results = {}
-    for col in ['st_mass', 'st_teff']:
-        print()
-        results[col] = split_fit(sample, col)
-
-    plot_fit(sample, params, period)
-    plot_splits(results)
+    plot_transition(split_table)
+    return {'n': len(sample), 'crossings': crossings,
+            'pooled_table': pooled_table, 'split_table': split_table}
 
 
 def main():

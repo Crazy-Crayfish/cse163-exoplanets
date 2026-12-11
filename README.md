@@ -1,11 +1,11 @@
-# Re-inflated Giants, Metal-Rich Neptunes, and Eccentric Singles
+# Stellar Properties, Multiplicity, and Exoplanet Sizes and Orbits
 
 CSE 163 final project by David Hodack. It uses the NASA Exoplanet Archive to test how host stars shape exoplanet sizes and orbits. The three research questions and all results are explained in the report.
 
 ## Setup
 
 1. Install Python 3.10 or newer.
-2. From this folder, install the libraries listed in `requirements.txt`. These are pandas, numpy, matplotlib, seaborn, scipy, and statsmodels:
+2. From this folder, install the libraries listed in `requirements.txt`. These are pandas, numpy, matplotlib, seaborn, and statsmodels:
 
    ```
    pip install -r requirements.txt
@@ -32,7 +32,7 @@ Run every command from this folder:
 python main.py
 ```
 
-This runs the whole analysis and takes about 2-4 minutes. It prints the results for each research question and saves the report's figures to `figures/`.
+This runs the whole analysis and takes under a minute. It prints the results for each research question and saves the report's figures to `figures/`.
 
 ```
 python eda.py
@@ -51,10 +51,9 @@ Each research question can also be run on its own with `python rq1.py`, `python 
 ## Files
 
 - `eda.py`: downloads and loads the data, adds log columns, and builds the cleaned sample for each research question (`rq1`, `rq2`, `rq3`). It also runs the exploratory analysis.
-- `stats_utils.py`: resampling helpers shared by the analyses. These are a bootstrap that resamples host stars, a percentile confidence interval, and a permutation test.
-- `rq1.py`: RQ1, re-inflation. Robust regressions of giant-planet radius on mass, insolation, and an evolved-host flag, with a host bootstrap and a permutation test.
-- `rq2.py`: RQ2, metallicity and Neptune-mass radii. Robust regressions in each mass bin, repeated one-planet-per-host draws, and an orthogonal distance regression check.
-- `rq3.py`: RQ3, eccentricity of single vs multi-planet systems. Mann-Whitney tests by period bin, a median (quantile) regression with a transition period, a bootstrap, and splits by host mass and temperature.
+- `rq1.py`: RQ1, re-inflation. Regressions of giant-planet radius on mass, insolation, and an evolved-host flag, with and without host controls.
+- `rq2.py`: RQ2, metallicity and Neptune-mass radii. A regression in each mass bin, plus a check using only planets with precise masses.
+- `rq3.py`: RQ3, eccentricity of single vs multi-planet systems. Mean eccentricity by period bin and a regression for where the two groups cross, pooled and split into giant and small planets.
 - `main.py`: runs RQ1-RQ3 in order. This is the file to run to reproduce the report.
 - `test_project.py`: tests for the cleaning functions and analysis helpers, run on small hand-made DataFrames.
 - `requirements.txt`: the libraries needed.

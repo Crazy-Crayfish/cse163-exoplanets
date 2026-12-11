@@ -48,33 +48,6 @@ def planets() -> pd.DataFrame:
     return df
 
 
-def metal_planets() -> pd.DataFrame:
-    """
-    Returns a small DataFrame with every column the rq2 helpers use, where
-    log radius depends on log mass and metallicity, and one planet has no
-    metallicity.
-    """
-    df = pd.DataFrame({
-        'log_pl_bmasse': [1.0, 1.0, 1.5, 1.5, 2.0, 2.0, 1.2, 1.2, 1.8, 1.8,
-                          1.4],
-        'log_pl_insol': [1.0, 1.0, 2.0, 2.0, 1.2, 1.2, 1.8, 1.8, 0.8, 0.8,
-                         1.0],
-        'st_teff': [5000.0, 5000.0, 5500.0, 5500.0, 6000.0, 6000.0,
-                    5200.0, 5200.0, 5100.0, 5100.0, 5500.0],
-        'st_met': [-0.2, 0.2] * 5 + [np.nan],
-        'log_st_age': [0.2, 0.2, 0.5, 0.5, 0.3, 0.3, 0.9, 0.9, 0.6, 0.6, 0.5],
-        'discoverymethod': ['Transit'] * 11,
-        'pl_bmasse': [10.0, 10.0, 20.0, 20.0, 30.0, 30.0, 15.0, 15.0,
-                      25.0, 25.0, 15.0],
-        'pl_bmasseerr1': [1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 1.5, 1.5,
-                          2.5, 2.5, 1.5],
-        'pl_rade': [2.0, 2.0, 4.0, 4.0, 6.0, 6.0, 3.0, 3.0, 5.0, 5.0, 3.0],
-        'pl_radeerr1': [0.2, 0.2, 0.4, 0.4, 0.6, 0.6, 0.3, 0.3, 0.5, 0.5, 0.3],
-    })
-    return df.assign(log_pl_rade=0.4 + 0.3 * df['log_pl_bmasse']
-                     + 0.5 * df['st_met'])
-
-
 def test_missing() -> None:
     """
     Tests the function eda.missing.
@@ -145,7 +118,7 @@ def test_eda_rq3() -> None:
 
 def test_rq1_prepare() -> None:
     """
-    Tests the function rq1.prepare.
+    Checks that prepare converts Earth radii to Jupiter radii on a copy.
     """
     df = pd.DataFrame({'pl_rade': [11.209, 22.418]})
     res = rq1.prepare(df)
@@ -153,104 +126,83 @@ def test_rq1_prepare() -> None:
     assert 'radius' not in df.columns
 
 
-def test_rq1_get_terms() -> None:
+def test_rq1_fit_ols() -> None:
     """
-    Tests the function rq1.get_terms.
-    """
-    assert rq1.get_terms() == ['log_pl_bmasse', 'log_pl_insol']
-    assert rq1.get_terms('evolved_rad') == [
-        'log_pl_bmasse', 'log_pl_insol', 'evolved_rad']
-    assert rq1.get_terms('evolved_logg', True) == [
-        'log_pl_bmasse', 'log_pl_insol', 'evolved_logg',
-        'st_teff', 'st_mass', 'st_met']
-
-
-def test_rq1_compute_residuals() -> None:
-    """
-    Tests the function rq1.compute_residuals.
+    Checks that fit_ols recovers the evolved slope and drops NaNs.
     """
     df = pd.DataFrame({
-        'radius': [1.6, 1.9, 1.5, 1.8, 2.0],
-        'log_pl_bmasse': [2.0, 2.0, 2.0, 3.0, 2.5],
-        'log_pl_insol': [2.0, 3.0, 3.0, 2.0, np.nan],
-        'evolved_rad': [False, True, False, True, False],
+        'log_pl_bmasse': [1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.5],
+        'log_pl_insol': [2.0, 2.0, 2.0, 2.0, 3.0, 3.0, 2.0, 2.0, np.nan],
+        'evolved_rad': [False, False, False, False, False, False,
+                        True, True, False],
+        'radius': [1.1, 0.9, 1.5, 1.3, 1.3, 1.1, 1.6, 1.4, 2.0],
     })
-    res = rq1.compute_residuals(df)
-    assert len(res) == 4
-    assert np.allclose(res['residual'], [0.0, 0.2, -0.2, 0.0], atol=1e-12)
+    res = rq1.fit_ols(df, 'evolved_rad', False)
+    assert res['n'] == 8
+    assert np.isclose(res['coef'], 0.5)
+    assert res['ci_low'] < res['coef'] < res['ci_high']
+    assert 0 <= res['pvalue'] < 1
 
 
-def test_rq2_build_formula() -> None:
+def test_rq2_precise_mass() -> None:
     """
-    Tests the function rq2.build_formula.
+    Tests that rq2.precise_mass keeps only planets under 20% mass error.
     """
-    df = metal_planets()
-    assert rq2.build_formula(df) == (
-        'log_pl_rade ~ log_pl_bmasse + log_pl_insol + st_teff + st_met + '
-        'log_st_age')
-    assert rq2.build_formula(df, include_met=False) == (
-        'log_pl_rade ~ log_pl_bmasse + log_pl_insol + st_teff + log_st_age')
-    df.loc[0, 'discoverymethod'] = 'Radial Velocity'
-    assert rq2.build_formula(df).endswith('+ C(discoverymethod)')
+    df = pd.DataFrame({
+        'pl_bmasse': [10.0, 20.0, 25.0],
+        'pl_bmasseerr1': [1.5, 4.0, np.nan],
+    })
+    res = rq2.precise_mass(df)
+    assert list(res['pl_bmasse']) == [10.0]
 
 
 def test_rq2_partial_residuals() -> None:
     """
-    Tests the function rq2.partial_residuals.
+    Tests that rq2.partial_residuals recovers the metallicity term.
     """
-    met, resid = rq2.partial_residuals(metal_planets())
-    assert len(met) == 10
+    df = pd.DataFrame({
+        'log_pl_bmasse': [1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.5],
+        'log_pl_insol': [1.0, 1.0, 1.0, 1.0, 2.0, 2.0, np.nan],
+        'st_met': [-0.2, 0.2, -0.2, 0.2, -0.2, 0.2, 0.0],
+    })
+    df['log_pl_rade'] = (0.4 + 0.3 * df['log_pl_bmasse']
+                         + 0.1 * df['log_pl_insol'] + 0.5 * df['st_met'])
+    met, resid = rq2.partial_residuals(df)
+    assert len(met) == 6
     assert np.allclose(resid, 0.5 * met)
-
-
-def test_rq2_odr_errors() -> None:
-    """
-    Tests the function rq2.odr_errors.
-    """
-    df = metal_planets().dropna()
-    preds_err, radius_err = rq2.odr_errors(df)
-    assert preds_err.shape == (len(rq2.PREDICTORS), len(df))
-    assert np.allclose(preds_err[0], 0.1 / math.log(10))
-    assert np.allclose(radius_err, 0.1 / math.log(10))
-    met = rq2.PREDICTORS.index('st_met')
-    assert np.allclose(preds_err[met], rq2.TINY_SCALE * df['st_met'].std())
 
 
 def test_rq3_prepare() -> None:
     """
-    Tests the function rq3.prepare.
+    Tests rq3.prepare filtering and derived columns.
     """
-    df = pd.DataFrame({'pl_orbper': [10, 100, 1000],
-                       'system': ['single', 'multi', 'single'],
-                       'log_pl_bmasse': [1.0, np.nan, 2.0]})
+    df = pd.DataFrame({
+        'pl_orbper': [10.0, 100.0, 10.0, 10.0],
+        'pl_bmasse': [30.0, 50.0, 10.0, np.nan],
+        'system': ['single', 'single', 'multi', 'single'],
+    })
     res = rq3.prepare(df)
-    assert list(res['log_per']) == [1, 3]
-    assert list(res['single']) == [1, 1]
-    assert len(df) == 3
+    assert np.allclose(res['log_per'], [1.0, 1.0])
+    assert list(res['single']) == [1, 0]
+    assert list(res['size']) == ['giant', 'small']
+    assert len(df) == 4
 
 
-def test_rq3_transition() -> None:
+def test_rq3_bin_summary() -> None:
     """
-    Tests the function rq3.transition.
+    Tests rq3.bin_summary mean, count, and standard error.
     """
-    params = pd.Series({'single': -0.2, 'log_per:single': 0.1})
-    assert math.isclose(rq3.transition(params, 0, 4), 100)
-    assert np.isnan(rq3.transition(params, 0, 1))
-    flat = pd.Series({'single': -0.2, 'log_per:single': 0})
-    assert np.isnan(rq3.transition(flat, 0, 4))
-    shrinking = pd.Series({'single': 0.2, 'log_per:single': -0.1})
-    assert np.isnan(rq3.transition(shrinking, 0, 4))
-
-
-def test_rq3_widens() -> None:
-    """
-    Tests the function rq3.widens.
-    """
-    growing = pd.Series({'single': -0.2, 'log_per:single': 0.1})
-    shrinking = pd.Series({'single': 0.2, 'log_per:single': -0.1})
-    assert rq3.widens(growing, 4)
-    assert not rq3.widens(growing, 1)
-    assert not rq3.widens(shrinking, 0)
+    df = pd.DataFrame({
+        'period_bin': ['1-5', '1-5', '5-20', '5-20'],
+        'system': ['single', 'single', 'multi', 'multi'],
+        'pl_orbeccen': [0.1, 0.3, 0.2, 0.2],
+    })
+    res = rq3.bin_summary(df, ['period_bin', 'system'])
+    assert math.isclose(res.loc[('1-5', 'single'), 'mean'], 0.2)
+    assert res.loc[('1-5', 'single'), 'count'] == 2
+    assert math.isclose(res.loc[('1-5', 'single'), 'se'], 0.1)
+    assert math.isclose(res.loc[('5-20', 'multi'), 'mean'], 0.2)
+    assert res.loc[('5-20', 'multi'), 'se'] == 0.0
 
 
 def main():
@@ -262,14 +214,11 @@ def main():
     test_eda_rq2_one_per_host()
     test_eda_rq3()
     test_rq1_prepare()
-    test_rq1_get_terms()
-    test_rq1_compute_residuals()
-    test_rq2_build_formula()
+    test_rq1_fit_ols()
+    test_rq2_precise_mass()
     test_rq2_partial_residuals()
-    test_rq2_odr_errors()
     test_rq3_prepare()
-    test_rq3_transition()
-    test_rq3_widens()
+    test_rq3_bin_summary()
     print('All tests passed')
 
 
