@@ -1,12 +1,10 @@
 """
 David Hodack
-CSE 163 Final Project, Part 2
+CSE 163 Final Project
 
-Exploratory data analysis of the NASA Exoplanet Archive Planetary Systems
-Composite Parameters table (pscomppars). Prints the dataset size, missing
-data, and summaries of the variables of interest, builds the sample for each
-research question, checks the assumptions of the planned statistical tests,
-and saves the EDA figures to the figures folder.
+Exploratory data analysis of the NASA Exoplanet Archive pscomppars table.
+Prints the dataset size, missing data, and summaries, builds the sample for
+each research question, and saves the EDA figures to the figures folder.
 """
 
 import os
@@ -34,28 +32,29 @@ PER_BINS = [1, 5, 20, 100, np.inf]
 PER_LABELS = ['1-5', '5-20', '20-100', '>100']
 
 
-def load(path=FILE):
+def load(path: str = FILE) -> pd.DataFrame:
     """
-    Downloads the pscomppars table to path if it is not there yet, and
-    returns the full table as a DataFrame.
+    Takes the path of the pscomppars csv, downloading it first if it is not
+    there yet, and returns the full table as a DataFrame.
     """
     if not os.path.exists(path):
         urllib.request.urlretrieve(URL, path)
     return pd.read_csv(path, low_memory=False)
 
 
-def missing(df):
+def missing(df: pd.DataFrame) -> pd.Series:
     """
-    Returns the percent of rows missing for each column of interest,
-    largest first.
+    Takes the table and returns the percent of rows missing in each column
+    of interest, largest first.
     """
     return (df[COLS].isna().mean() * 100).sort_values(ascending=False)
 
 
-def add_logs(df):
+def add_logs(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Returns a copy of df with base-10 log columns for planet mass, radius,
-    insolation, and host age. Values of zero or less become NaN.
+    Takes the table and returns a copy with base-10 log columns for planet
+    mass, radius, insolation, and host age. Values of zero or less become
+    NaN.
     """
     df = df.copy()
     for col in ['pl_bmasse', 'pl_rade', 'pl_insol', 'st_age']:
@@ -63,15 +62,15 @@ def add_logs(df):
     return df
 
 
-def measured(df):
+def measured(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Returns the rows whose mass was measured (Mass or Msini) rather than
+    Takes the table and returns the rows whose mass was measured rather than
     estimated from the planet's radius.
     """
     return df[df['pl_bmassprov'].isin(['Mass', 'Msini'])]
 
 
-def rq1(df):
+def rq1(df: pd.DataFrame) -> pd.DataFrame:
     """
     Returns the RQ1 sample: transiting giants (95-4000 Earth masses) with a
     measured mass, radius uncertainty under 8%, and insolation of at least
@@ -87,7 +86,7 @@ def rq1(df):
     return df
 
 
-def rq2(df, seed=0):
+def rq2(df: pd.DataFrame, seed: int = 0) -> pd.DataFrame:
     """
     Returns the RQ2 sample: transiting planets of 10-150 Earth masses with a
     measured mass and radius uncertainty under 10%, keeping one randomly
@@ -104,7 +103,7 @@ def rq2(df, seed=0):
     return df
 
 
-def rq3(df):
+def rq3(df: pd.DataFrame) -> pd.DataFrame:
     """
     Returns the RQ3 sample: planets with a nonzero eccentricity that has a
     reported uncertainty and a period of at least 1 day. Adds the system
@@ -117,15 +116,16 @@ def rq3(df):
     return df
 
 
-def save(name):
+def save(name: str) -> None:
     """
-    Saves the current figure to the figures folder and closes it.
+    Takes a file name and saves the current figure to the figures folder.
     """
+    os.makedirs(FIGS, exist_ok=True)
     plt.savefig(os.path.join(FIGS, name), bbox_inches='tight')
     plt.close('all')
 
 
-def plot1(df):
+def plot1(df: pd.DataFrame) -> None:
     """
     Saves a scatter plot of giant-planet radius against insolation, colored
     by whether the host star is evolved.
@@ -140,7 +140,7 @@ def plot1(df):
     save('rq1_radius_insolation.png')
 
 
-def plot2(df):
+def plot2(df: pd.DataFrame) -> None:
     """
     Saves scatter plots of log radius against host metallicity with a
     linear fit, one panel per mass bin.
@@ -154,7 +154,7 @@ def plot2(df):
     save('rq2_radius_metallicity.png')
 
 
-def plot3(df):
+def plot3(df: pd.DataFrame) -> None:
     """
     Saves box plots of eccentricity in each period bin for single and
     multi-planet systems.
@@ -167,7 +167,7 @@ def plot3(df):
     save('rq3_eccentricity_period.png')
 
 
-def summarize(df):
+def summarize(df: pd.DataFrame) -> None:
     """
     Prints the seven-number summary of each quantitative variable and the
     counts of each categorical variable.
@@ -179,7 +179,6 @@ def summarize(df):
 
 
 def main():
-    os.makedirs(FIGS, exist_ok=True)
     raw = load()
     print('Rows, columns:', raw.shape)
     df = add_logs(raw[COLS])

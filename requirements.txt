@@ -2,3 +2,5 @@ pandas
 numpy
 matplotlib
 seaborn
+scipy<1.17
+statsmodels
